@@ -119,3 +119,22 @@ def test_blocks_stay_within_slack_limits():
     blocks = mb.build_blocks(brief, dt.datetime(2026, 12, 15, tzinfo=mb.IST), {"logged": 1, "channels": 0})
     assert len(blocks) <= 50
     assert all(len(b.get("text", {}).get("text", "")) <= 3000 for b in blocks)
+
+
+def test_sample_posts_without_reading_slack(monkeypatch):
+    monkeypatch.setenv("LOG_TO_DM_OWNER", "U1")
+    ctx = FakeCtx({})
+    result = asyncio.run(mb.handler({"sample": True, "requester_id": "U1"}, ctx))
+    assert result["sample"] is True
+    assert ctx.calls == [] and ctx.prompts == []
+    channel, text, kwargs = ctx.posts[0]
+    assert channel == "D1" and kwargs["thread_ts"] == "100.1"
+    dump = json.dumps(kwargs["blocks"])
+    assert "*#design*" in dump and "<##" not in dump
+
+
+def test_other_requesters_are_refused(monkeypatch):
+    monkeypatch.setenv("LOG_TO_DM_OWNER", "U1")
+    ctx = FakeCtx({})
+    result = asyncio.run(mb.handler({"sample": True, "requester_id": "U2"}, ctx))
+    assert result["posted"] is False and ctx.posts == []

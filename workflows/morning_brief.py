@@ -12,7 +12,7 @@ import os
 from typing import Any
 
 WORKFLOW_NAME = "morning_brief"
-WORKFLOW_STARTERS = {"console"}
+WORKFLOW_STARTERS = {"console", "principal"}
 WORKFLOW_PRINCIPAL = True
 SCHEDULE = {
     "type": "cron",
@@ -21,6 +21,7 @@ SCHEDULE = {
     "input": {},
 }
 
+OWNER_ENV = "LOG_TO_DM_OWNER"
 CHANNEL_ENV = "LOG_TO_DM_CHANNEL"
 THREAD_TS_ENV = "LOG_TO_DM_THREAD_TS"
 CHANNELS_ENV = "MORNING_BRIEF_CHANNELS"
@@ -137,6 +138,11 @@ def _strs(value: Any) -> list[str]:
     return [str(v).strip() for v in value if str(v).strip()] if isinstance(value, list) else []
 
 
+def _channel_ref(value: Any) -> str:
+    ref = str(value).strip()
+    return f"<#{ref}>" if ref[:1] in ("C", "G") and ref.isalnum() else f"*{ref}*"
+
+
 def build_blocks(brief: dict[str, Any], now: dt.datetime, stats: dict[str, int]) -> list[dict[str, Any]]:
     edition = now.astimezone(IST).strftime("%A, %d %B %Y")
     blocks: list[dict[str, Any]] = [
@@ -164,10 +170,10 @@ def build_blocks(brief: dict[str, Any], now: dt.datetime, stats: dict[str, int])
     for channel in [c for c in brief.get("channels") or [] if isinstance(c, dict)]:
         points = "\n".join(f"• {p}" for p in _strs(channel.get("points")))
         if points:
-            blocks.append(_section(f"<#{str(channel.get('id', '')).strip()}>\n{points}"))
+            blocks.append(_section(f"{_channel_ref(channel.get('id', ''))}\n{points}"))
     quiet = _strs(brief.get("quiet"))
     if quiet:
-        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": "Quiet: " + " ".join(f"<#{q}>" for q in quiet)}]})
+        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": "Quiet: " + " ".join(_channel_ref(q) for q in quiet)}]})
     blocks.append({"type": "divider"})
     blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": "_Written in ASD-STE100 Simplified Technical English · uv1000_"}]})
     return blocks[:50]
@@ -180,8 +186,37 @@ def fallback_text(brief: dict[str, Any] | None, raw: str, now: dt.datetime) -> s
     return f"*{MASTHEAD}, {date}*\n\n{body}"[:MAX_POST_CHARS]
 
 
+SAMPLE_BRIEF = {
+    "lede": "This is a sample edition. The team plans to deploy the liquidation-bot fix to devnet today.",
+    "logged": [
+        {"theme": "Trading UX", "items": [
+            "Show the funding rate next to the mark price on the order panel.",
+            "Add a confirm step for market orders above 10k TEST-USDC.",
+        ]},
+        {"theme": "Infra", "items": ["Alert when indexer lag is more than 30 seconds."]},
+    ],
+    "channels": [
+        {"id": "#design", "points": [
+            "The team approves the new order-panel layout.",
+            "Open question: show PnL in USD or in percent? The owner must decide.",
+        ]},
+        {"id": "#product", "points": ["Product asks for liquidation data for the devnet report. Send the data by Friday."]},
+    ],
+    "quiet": [],
+}
+
+
 async def handler(inp: dict[str, Any], ctx: Any) -> dict[str, Any]:
     dm_channel, thread_ts, channels = _config()
+    requester = str(inp.get("requester_id", "")).strip()
+    if requester and requester != os.environ.get(OWNER_ENV, "").strip():
+        return {"posted": False, "reason": "requester_not_owner"}
+    if inp.get("sample"):
+        now = dt.datetime.now(IST)
+        blocks = build_blocks(SAMPLE_BRIEF, now, {"logged": 3, "channels": 2})
+        text = fallback_text(SAMPLE_BRIEF, "", now) + " (sample)"
+        posted = await ctx.step("post-sample", lambda: ctx.post_to_slack(dm_channel, text, thread_ts=thread_ts, blocks=blocks))
+        return {"posted": True, "ts": (posted or {}).get("ts"), "sample": True}
     (y_old, y_new), (d_old, d_new) = windows(dt.datetime.now(IST))
 
     logged = await _collect(

@@ -40,3 +40,28 @@ this procedure.
 
 5. If the call succeeds, your whole reply is `Logged`. Add nothing else.
    If it fails, reply with one short line that gives the error.
+
+## "the prophet" in Slack
+
+Follow this procedure when both conditions are true:
+
+- The message that mentions you asks for "the prophet", "the morning brief",
+  or "a sample prophet", ignoring case and punctuation.
+- The requester's Slack user ID in [Requester Context] equals `$LOG_TO_DM_OWNER`.
+
+If the requester is someone else, or `$LOG_TO_DM_OWNER` is empty, do not use
+this procedure.
+
+1. Set `SAMPLE` to `true` when the message says "sample". Otherwise set it to
+   `false`.
+2. Start the `morning_brief` workflow. iron-proxy adds the authorization header:
+
+   ```bash
+   jq -n --arg r "$REQUESTER_ID" --argjson s "$SAMPLE" \
+     '{workflow_name: "morning_brief", input: {requester_id: $r, sample: $s}}' |
+   curl -fsS -X POST "$CENTAUR_API_URL/api/workflows/runs" \
+     -H 'Content-Type: application/json' --data-binary @-
+   ```
+
+3. If the call succeeds, your whole reply is `The Prophet is on its way to your
+   DM log thread.` If it fails, reply with one short line that gives the error.
